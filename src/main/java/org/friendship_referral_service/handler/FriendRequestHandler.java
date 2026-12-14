@@ -2,6 +2,7 @@ package org.friendship_referral_service.handler;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.function.BiFunction;
 
 import org.friendship_referral_service.dao.UserDao;
 import org.friendship_referral_service.dto.request.SendFriendRequest;
@@ -42,21 +43,8 @@ public class FriendRequestHandler extends BaseHttpHandler {
             handleCreateFriendRequest(exchange);
             return;
         }
-
-        // POST /friend-requests/{requestId}/accept | reject | cancel
-        String[] pathParts = path.split("/");
-        boolean isSingleRequestAction = pathParts.length == 4
-                && pathParts[1].equals("friend-requests")
-                && method.equals("POST");
-        if (isSingleRequestAction) {
-            UUID currentUserId = requireAuthenticatedUser(exchange);
-            UUID requestId = parseRequestId(pathParts[2]);
-            switch (pathParts[3]) {
-                case "accept" -> handleAcceptRequest(exchange, currentUserId, requestId);
-                case "reject" -> handleRejectRequest(exchange, currentUserId, requestId);
-                case "cancel" -> handleCancelRequest(exchange, currentUserId, requestId);
-                default -> throw new EndpointNotFoundException("Endpoint not found: " + method + " " + path);
-            }
+        if (method.equals("POST")) {
+            handleSingleRequestAction(exchange, path);
             return;
         }
 
@@ -87,22 +75,25 @@ public class FriendRequestHandler extends BaseHttpHandler {
                 friendRequestService.getOutgoingRequests(currentUserId)));
     }
 
-    private void handleAcceptRequest(HttpExchange exchange, UUID currentUserId, UUID requestId)
-            throws IOException {
-        sendJson(exchange, 200, FriendRequestResponse.of(
-                friendRequestService.acceptRequest(currentUserId, requestId)));
-    }
+    // POST /friend-requests/{requestId}/accept | reject | cancel
+    private void handleSingleRequestAction(HttpExchange exchange, String path) throws IOException {
+        String[] pathParts = path.split("/");
+        boolean isRequestAction = pathParts.length == 4 && pathParts[1].equals("friend-requests");
+        if (!isRequestAction) {
+            throw new EndpointNotFoundException("Endpoint not found: POST " + path);
+        }
 
-    private void handleRejectRequest(HttpExchange exchange, UUID currentUserId, UUID requestId)
-            throws IOException {
-        sendJson(exchange, 200, FriendRequestResponse.of(
-                friendRequestService.rejectRequest(currentUserId, requestId)));
-    }
+        UUID currentUserId = requireAuthenticatedUser(exchange);
+        UUID requestId = parseRequestId(pathParts[2]);
 
-    private void handleCancelRequest(HttpExchange exchange, UUID currentUserId, UUID requestId)
-            throws IOException {
-        sendJson(exchange, 200, FriendRequestResponse.of(
-                friendRequestService.cancelRequest(currentUserId, requestId)));
+        BiFunction<UUID, UUID, FriendshipRequestEntity> action = switch (pathParts[3]) {
+            case "accept" -> friendRequestService::acceptRequest;
+            case "reject" -> friendRequestService::rejectRequest;
+            case "cancel" -> friendRequestService::cancelRequest;
+            default -> throw new EndpointNotFoundException("Endpoint not found: POST " + path);
+        };
+
+        sendJson(exchange, 200, FriendRequestResponse.of(action.apply(currentUserId, requestId)));
     }
 
     private UUID parseRequestId(String rawRequestId) {

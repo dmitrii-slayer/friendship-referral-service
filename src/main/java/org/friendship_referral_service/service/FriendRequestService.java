@@ -1,6 +1,7 @@
 package org.friendship_referral_service.service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,19 +37,6 @@ public class FriendRequestService {
             throw new ConflictException("Users are already friends");
         }
 
-        FriendshipRequestEntity requestFromReceiver = friendRequestDao
-                .findPending(receiverId, senderId).orElse(null);
-        if (requestFromReceiver != null) {
-            throw new ConflictException(
-                    "Receiver already sent a friend request: " + requestFromReceiver.getId());
-        }
-
-        FriendshipRequestEntity alreadyPending = friendRequestDao
-                .findPending(senderId, receiverId).orElse(null);
-        if (alreadyPending != null) {
-            return alreadyPending;
-        }
-
         Optional<FriendshipRequestEntity> createdRequest =
                 friendRequestDao.tryCreatePending(senderId, receiverId);
         if (createdRequest.isPresent()) {
@@ -56,23 +44,16 @@ public class FriendRequestService {
         }
 
         /*
-         индекс не дал вставить: значит открытая заявка между этими пользователями уже есть.
-         своё направление - это повтор и должны вернуть 200 с тем же ID
+         индекс не дал вставить - значит открытая заявка между этими пользователями уже есть.
+         если она с таким же направлением - это повтор и должны вернуть 200 с тем же ID
          иначе - встречная заявка и должны вернуть 409
         */
-        FriendshipRequestEntity pendingSameDirection = friendRequestDao
-                .findPending(senderId, receiverId).orElse(null);
-        if (pendingSameDirection != null) {
-            return pendingSameDirection;
+        Optional<FriendshipRequestEntity> pendingSameDirection =
+                friendRequestDao.findPending(senderId, receiverId);
+        if (pendingSameDirection.isPresent()) {
+            return pendingSameDirection.get();
         }
-
-        FriendshipRequestEntity pendingOppositeDirection = friendRequestDao
-                .findPending(receiverId, senderId).orElse(null);
-        if (pendingOppositeDirection != null) {
-            throw new ConflictException(
-                    "Receiver already sent a friend request: " + pendingOppositeDirection.getId());
-        }
-
+        throwIfReverseRequestExists(senderId, receiverId);
         throw new ConflictException("Friend request already exists");
     }
 
@@ -85,60 +66,64 @@ public class FriendRequestService {
     }
 
     public FriendshipRequestEntity acceptRequest(UUID currentUserId, UUID requestId) {
-        FriendshipRequestEntity request = findRequest(requestId);
-        if (!request.getReceiverId().equals(currentUserId)) {
-            throw new ForbiddenException("Only receiver can accept friend request");
-        }
-        if (request.getStatus() == FriendshipRequestStatus.ACCEPTED) {
-            return request;
-        }
-        if (request.getStatus() != FriendshipRequestStatus.PENDING) {
-            throw new ConflictException("Friend request already rejected or cancelled");
-        }
-
-        return transactionRunner.run(() -> {
-            int updatedRows = friendRequestDao.updateStatus(requestId, FriendshipRequestStatus.ACCEPTED);
-            if (updatedRows > 0) {
-                friendshipDao.createBothDirections(request.getSenderId(), request.getReceiverId());
-            }
-            return findRequest(requestId);
-        });
+        return changeStatus(findRequestForReceiver(currentUserId, requestId),
+                FriendshipRequestStatus.ACCEPTED);
     }
 
     public FriendshipRequestEntity rejectRequest(UUID currentUserId, UUID requestId) {
-        FriendshipRequestEntity request = findRequest(requestId);
-        if (!request.getReceiverId().equals(currentUserId)) {
-            throw new ForbiddenException("Only receiver can reject friend request");
-        }
-        if (request.getStatus() == FriendshipRequestStatus.REJECTED) {
-            return request;
-        }
-        if (request.getStatus() != FriendshipRequestStatus.PENDING) {
-            throw new ConflictException("Friend request already accepted or cancelled");
-        }
-
-        friendRequestDao.updateStatus(requestId, FriendshipRequestStatus.REJECTED);
-        return findRequest(requestId);
+        return changeStatus(findRequestForReceiver(currentUserId, requestId),
+                FriendshipRequestStatus.REJECTED);
     }
 
     public FriendshipRequestEntity cancelRequest(UUID currentUserId, UUID requestId) {
+        return changeStatus(findRequestForSender(currentUserId, requestId),
+                FriendshipRequestStatus.CANCELLED);
+    }
+
+    private FriendshipRequestEntity findRequestForReceiver(UUID currentUserId, UUID requestId) {
+        FriendshipRequestEntity request = findRequest(requestId);
+        if (!request.getReceiverId().equals(currentUserId)) {
+            throw new ForbiddenException("Only receiver can accept or reject friend request");
+        }
+        return request;
+    }
+
+    private FriendshipRequestEntity findRequestForSender(UUID currentUserId, UUID requestId) {
         FriendshipRequestEntity request = findRequest(requestId);
         if (!request.getSenderId().equals(currentUserId)) {
             throw new ForbiddenException("Only sender can cancel friend request");
         }
-        if (request.getStatus() == FriendshipRequestStatus.CANCELLED) {
+        return request;
+    }
+
+    private FriendshipRequestEntity changeStatus(FriendshipRequestEntity request,
+                                                 FriendshipRequestStatus newStatus) {
+        if (request.getStatus() == newStatus) {
             return request;
         }
         if (request.getStatus() != FriendshipRequestStatus.PENDING) {
-            throw new ConflictException("Friend request already accepted or rejected");
+            throw new ConflictException("Friend request is already "
+                    + request.getStatus().name().toLowerCase(Locale.ROOT));
         }
 
-        friendRequestDao.updateStatus(requestId, FriendshipRequestStatus.CANCELLED);
-        return findRequest(requestId);
+        return transactionRunner.run(() -> {
+            if (friendRequestDao.updateStatus(request.getId(), newStatus) > 0
+                    && newStatus == FriendshipRequestStatus.ACCEPTED) {
+                friendshipDao.createBothDirections(request.getSenderId(), request.getReceiverId());
+            }
+            return findRequest(request.getId());
+        });
     }
 
     private FriendshipRequestEntity findRequest(UUID requestId) {
         return friendRequestDao.findById(requestId)
                 .orElseThrow(() -> new EntityNotFoundException("Friend request not found: " + requestId));
+    }
+
+    private void throwIfReverseRequestExists(UUID senderId, UUID receiverId) {
+        friendRequestDao.findPending(receiverId, senderId).ifPresent(request -> {
+            throw new ConflictException(
+                    "Receiver already sent a friend request: " + request.getId());
+        });
     }
 }

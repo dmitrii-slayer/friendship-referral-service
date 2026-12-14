@@ -8,11 +8,14 @@ import java.util.UUID;
 
 import org.friendship_referral_service.dao.UserDao;
 import org.friendship_referral_service.exception.BadRequestException;
+import org.friendship_referral_service.exception.ConflictException;
+import org.friendship_referral_service.exception.EndpointNotFoundException;
 import org.friendship_referral_service.exception.EntityNotFoundException;
 import org.friendship_referral_service.exception.ForbiddenException;
 import org.friendship_referral_service.exception.UnauthorizedException;
 import org.friendship_referral_service.exception.UserAlreadyExistsException;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -41,14 +44,17 @@ public abstract class BaseHttpHandler implements HttpHandler {
             sendError(exchange, 401, e.getMessage());
         } catch (ForbiddenException e) {
             sendError(exchange, 403, e.getMessage());
-        } catch (EntityNotFoundException e) {
+        } catch (EntityNotFoundException | EndpointNotFoundException e) {
             sendError(exchange, 404, e.getMessage());
-        } catch (UserAlreadyExistsException e) {
+        } catch (ConflictException | UserAlreadyExistsException e) {
             sendError(exchange, 409, e.getMessage());
         } catch (BadRequestException | IllegalArgumentException e) {
             sendError(exchange, 400, e.getMessage());
+        } catch (JsonProcessingException e) {
+            log.warn("Malformed request body: {}", e.getOriginalMessage());
+            sendError(exchange, 400, "Malformed request body");
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Unhandled error", e);
             sendError(exchange, 500, "Internal server error");
         }
     }

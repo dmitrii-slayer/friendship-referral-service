@@ -58,7 +58,10 @@ CREATE INDEX IF NOT EXISTS idx_friendship_request_sender_pending ON friendship_r
 WHERE
     status = 'pending';
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_friendship_request_unique_pending ON friendship_request (sender_id, receiver_id)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_friendship_request_unique_pending_between ON friendship_request (
+    LEAST (sender_id, receiver_id),
+    GREATEST (sender_id, receiver_id)
+)
 WHERE
     status = 'pending';
 

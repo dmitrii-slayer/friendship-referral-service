@@ -16,7 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 public class UserService {
     private UserDao userDao;
 
-    public UserEntity  registration(String login, String referralCode) {
+    public UserEntity registration(String login, String referralCode) {
         if (login == null || login.isBlank()) {
             throw new BadRequestException("Login must not be blank");
         }
